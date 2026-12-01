@@ -160,4 +160,126 @@ t('hapus target tabungan', () => {
   assert.strictEqual(stored(env).goals.length, n - 1);
 });
 
-console.log(ok + ' tes lulus');
+
+// ---- Sinkron otomatis ke Google Sheets
+const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+const addExpense = (e, key, note) => {
+  click(e, '[data-num-key]', { numKey: 'C' }); click(e, '[data-num-key]', { numKey: key });
+  e.el('txTypeInput').value = 'expense'; e.el('txWalletSelect').value = 'w-tunai'; e.el('txToWalletSelect').value = '';
+  e.el('txCategorySelect').value = 'Makan & Kopi'; e.el('txDateInput').value = '2026-11-27'; e.el('txNoteInput').value = note;
+  submit(e, 'txForm');
+};
+function syncEnv(seed, fetchImpl) {
+  const e = makeEnv(seed || {});
+  e.calls = [];
+  e.ctx.fetch = async (url, opt) => { e.calls.push({ url, body: opt && opt.body ? JSON.parse(opt.body) : null }); return fetchImpl(e.calls.length); };
+  e.ctx.setTimeout = (f) => setTimeout(f, 0); // lewati jeda 3 detik
+  return e;
+}
+const okRes = async () => ({ json: async () => ({ status: 'ok' }) });
+
+(async () => {
+  let e = syncEnv({}, okRes);
+  e.el('gasUrlInput').value = 'https://script.google.com/macros/s/x/exec';
+  click(e, '[data-action]', { action: 'save-gas-url' });
+  await wait();
+  t('simpan URL langsung mengirim data awal', () => {
+    assert.strictEqual(e.calls.length, 1); assert.strictEqual(e.calls[0].body.action, 'push');
+    assert.ok(e.calls[0].body.payload.transactions.length >= 1);
+    assert.strictEqual(stored(e).syncPending, false); assert.ok(stored(e).lastSync);
+  });
+
+  addExpense(e, '7', 'sinkron-1');
+  await wait();
+  t('catat transaksi otomatis terkirim, tanpa URL/penanda di payload', () => {
+    assert.strictEqual(e.calls.length, 2);
+    const p = e.calls[1].body.payload;
+    assert.ok(p.transactions.some((x) => x.note === 'sinkron-1'));
+    assert.ok(!('gasUrl' in p) && !('syncPending' in p) && !('lastSync' in p));
+    assert.strictEqual(stored(e).syncPending, false);
+  });
+
+  // perubahan saat request berjalan: terkirim lagi, tidak hilang
+  let release; const gate = new Promise((r) => (release = r));
+  e = syncEnv({}, (n) => (n === 1 ? gate.then(okRes) : okRes()));
+  e.el('gasUrlInput').value = 'https://script.google.com/macros/s/x/exec';
+  click(e, '[data-action]', { action: 'save-gas-url' });
+  await wait();
+  addExpense(e, '8', 'saat-kirim');
+  await wait();
+  release(); await wait(60);
+  t('perubahan saat kirim berjalan tetap terkirim', () => {
+    assert.strictEqual(e.calls.length, 2);
+    assert.ok(e.calls[1].body.payload.transactions.some((x) => x.note === 'saat-kirim'));
+    assert.strictEqual(stored(e).syncPending, false);
+  });
+
+  // gagal/offline: data lokal aman, tetap pending, tanpa toast error
+  e = syncEnv({}, async () => { throw new Error('offline'); });
+  e.el('gasUrlInput').value = 'https://script.google.com/macros/s/x/exec';
+  e.el('toast').textContent = '';
+  e.ctx.localStorage.setItem('x', '1');
+  const s0 = stored(e); // state awal tersimpan
+  addExpense(e, '9', 'offline-1');
+  await wait();
+  t('tanpa URL tidak ada request; gagal kirim tetap pending', () => {
+    assert.strictEqual(e.calls.length, 0);
+    assert.ok(stored(e).transactions.some((x) => x.note === 'offline-1'));
+  });
+  const eo = syncEnv({ kasaku_state_v5: JSON.stringify({ gasUrl: 'https://script.google.com/macros/s/x/exec' }) }, async () => { throw new Error('offline'); });
+  addExpense(eo, '5', 'offline-2');
+  await wait();
+  t('offline: pending tetap true, toast tidak berisi error', () => {
+    assert.strictEqual(eo.calls.length, 1); assert.strictEqual(stored(eo).syncPending, true);
+    assert.ok(!/Gagal/.test(eo.el('toast').textContent), eo.el('toast').textContent);
+  });
+
+  // buka app dengan data pending -> dikirim
+  const ep = syncEnv({ kasaku_state_v5: JSON.stringify({ gasUrl: 'https://script.google.com/macros/s/x/exec', syncPending: true }) }, okRes);
+  ep.fire('DOMContentLoaded', {}); // makeEnv sudah memanggilnya dengan setTimeout asli; panggil lagi setelah stub
+  await wait(60);
+  t('app dibuka dengan perubahan tertunda -> terkirim', () => {
+    assert.ok(ep.calls.length >= 1); assert.strictEqual(stored(ep).syncPending, false);
+  });
+
+  // reset lokal tidak mengirim apa pun ke Sheets
+  const er = syncEnv({ kasaku_state_v5: JSON.stringify({ gasUrl: 'https://script.google.com/macros/s/x/exec' }) }, okRes);
+  click(er, '[data-action]', { action: 'reset-demo' });
+  await wait(60);
+  t('reset data tidak menimpa Sheets', () => assert.strictEqual(er.calls.length, 0));
+
+  // ---- Code.gs dengan mock Apps Script
+  const gs = fs.readFileSync('Code.gs', 'utf8');
+  const sheets = {};
+  const mkSheet = (n) => (sheets[n] = sheets[n] || { n, cells: [], clearContents() { this.cells = []; }, getRange: (r, c, nr, nc) => ({ setValues: (v) => { sheets[n].cells = v; }, getValues: () => sheets[n].cells }), setFrozenRows() {}, getLastRow() { return this.cells.length; } });
+  const g = {
+    SpreadsheetApp: { getActive: () => ({ getSheetByName: (n) => sheets[n] || null, insertSheet: mkSheet }) },
+    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+    ContentService: { createTextOutput: (t) => ({ t, setMimeType() { return this; } }), MimeType: { JSON: 'json' } },
+    JSON, String, Object, Math
+  };
+  vm.createContext(g); vm.runInContext(gs + '\nthis.doPost=doPost;this.doGet=doGet;', g);
+  const state = JSON.parse(env.store.kasaku_state_v5);
+  state.transactions.push({ id: 't9', type: 'expense', amount: 1000, walletId: 'w-tunai', category: 'Makan & Kopi', date: '2027-01-01', note: '=HYPERLINK("x")' });
+  state.transactions.push({ id: 't10', type: 'expense', amount: 1, walletId: 'w-tunai', category: 'x', date: '2026-11-01', note: 'a'.repeat(100000) });
+  const res = JSON.parse(g.doPost({ postData: { contents: JSON.stringify({ action: 'push', payload: state }) } }).t);
+  t('Code.gs: push menulis tab, nama dompet, dan menetralkan rumus', () => {
+    assert.strictEqual(res.status, 'ok');
+    const tr = sheets['Transaksi'].cells;
+    assert.strictEqual(tr[0][0], 'Tanggal');
+    assert.strictEqual(tr[1][0], '2027-01-01');           // terbaru di atas
+    assert.strictEqual(tr[1][3], 'Dompet Tunai');
+    assert.strictEqual(tr[1][6], "'=HYPERLINK(\"x\")");
+    assert.ok(sheets['Dompet'] && sheets['Anggaran'] && sheets['Target Tabungan'] && sheets['Tagihan']);
+  });
+  t('Code.gs: pull mengembalikan data utuh (lintas potongan sel)', () => {
+    assert.ok(sheets['_backup'].cells.length > 1);
+    const back = JSON.parse(g.doGet({}).t);
+    assert.strictEqual(back.status, 'ok'); assert.strictEqual(back.data.transactions.length, state.transactions.length);
+  });
+  t('Code.gs: aksi tidak dikenal ditolak', () => {
+    assert.strictEqual(JSON.parse(g.doPost({ postData: { contents: '{"action":"x"}' } }).t).status, 'error');
+  });
+
+  console.log(ok + ' tes lulus');
+})().catch((err) => { console.error(err); process.exit(1); });
