@@ -327,10 +327,11 @@
   <div class="modal-backdrop" id="txModal" role="dialog" aria-modal="true">
     <div class="modal-sheet">
       <div class="modal-header">
-        <h3>Catat Transaksi</h3>
+        <h3 id="txModalTitle">Catat Transaksi</h3>
         <button type="button" class="close-btn" data-close-modal="txModal">&times;</button>
       </div>
       <form id="txForm">
+        <input type="hidden" id="txIdInput" value="">
         <div class="segmented-control" id="txTypeSegment">
           <button type="button" class="seg-btn active" data-tx-type="expense">Pengeluaran</button>
           <button type="button" class="seg-btn" data-tx-type="income">Pemasukan</button>
@@ -406,7 +407,7 @@
           </div>
         </div>
 
-        <button type="submit" class="btn-primary full-width morph-btn">Simpan Transaksi</button>
+        <button type="submit" class="btn-primary full-width morph-btn" id="txSubmitBtn">Simpan Transaksi</button>
       </form>
     </div>
   </div>
