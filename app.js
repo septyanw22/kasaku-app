@@ -36,6 +36,7 @@
     reportPeriod: 'month',
     gasUrl: '',
     lastSync: null,
+    syncPending: false,
     wallets: [
       { id: 'w-tunai', name: 'Dompet Tunai', type: 'Tunai', balance: 650000 },
       { id: 'w-bank', name: 'Rekening Utama', type: 'Bank', balance: 4250000 },
@@ -148,7 +149,8 @@
       privacyMode: !!raw.privacyMode,
       reportPeriod: ['today', '7d', 'month', 'all'].includes(raw.reportPeriod) ? raw.reportPeriod : 'month',
       gasUrl: str(raw.gasUrl, 500),
-      lastSync: raw.lastSync ? str(raw.lastSync, 40) : null
+      lastSync: raw.lastSync ? str(raw.lastSync, 40) : null,
+      syncPending: !!raw.syncPending
     };
 
     out.wallets = list('wallets').map((w) => ({
@@ -234,12 +236,30 @@
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   }
 
-  function saveState() {
+  function persistState() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (e) {
       showToast('Gagal menyimpan ke penyimpanan lokal');
     }
+  }
+
+  // Setiap perubahan data: simpan lokal, tandai belum tersinkron, kirim ke Sheets setelah 3 detik tenang.
+  // shortcut: gagal kirim (offline) baru dicoba lagi saat ada perubahan, saat online, atau app dibuka; upgrade ke antrean jika perlu.
+  let rev = 0;
+  let syncing = false;
+  let syncTimer = null;
+  function saveState() {
+    rev += 1;
+    if (state.gasUrl) state.syncPending = true;
+    persistState();
+    scheduleSync();
+  }
+  function scheduleSync() {
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => {
+      if (state.syncPending && state.gasUrl) syncCloud('push', true);
+    }, 3000);
   }
 
   function applyTheme(themeName) {
@@ -259,7 +279,7 @@
       moonIcon.classList.toggle('hidden', valid !== 'light');
     }
 
-    saveState();
+    persistState();
     requestAnimationFrame(() => {
       drawCategoryDonut();
       drawCashflowChart();
@@ -935,7 +955,8 @@
   function renderSettings() {
     document.getElementById('gasUrlInput').value = state.gasUrl || '';
     const syncLabel = document.getElementById('syncStatusText');
-    syncLabel.textContent = state.lastSync ? `Sync: ${state.lastSync}` : 'Offline Ready';
+    syncLabel.textContent =
+      state.gasUrl && state.syncPending ? 'Menunggu sinkron' : state.lastSync ? `Sync: ${state.lastSync}` : 'Offline Ready';
 
     const catEl = document.getElementById('categoriesList');
     catEl.innerHTML = state.categories
@@ -1179,20 +1200,22 @@
   }
 
   function exportBackupJson() {
-    const { gasUrl, ...data } = state; // URL GAS bersifat rahasia, jangan ikut file backup
+    const { gasUrl, syncPending, ...data } = state; // URL GAS bersifat rahasia, jangan ikut file backup
     downloadFile(`kasaku-backup-${getTodayISO()}.json`, 'application/json', JSON.stringify(data, null, 2));
     showToast('Backup JSON diunduh');
   }
 
-  async function syncCloud(mode = 'push') {
-    if (!state.gasUrl) {
-      showToast('Isi URL Google Apps Script di menu Pengaturan dulu');
+  // silent = sinkron otomatis: tanpa toast, gagal cukup ditandai "Menunggu sinkron".
+  async function syncCloud(mode = 'push', silent = false) {
+    if (!state.gasUrl || !/^https:\/\//.test(state.gasUrl)) {
+      if (!silent) showToast(state.gasUrl ? 'URL harus diawali https://' : 'Isi URL Google Apps Script di menu Pengaturan dulu');
       return;
     }
-    if (!/^https:\/\//.test(state.gasUrl)) {
-      showToast('URL harus diawali https://');
+    if (syncing) {
+      if (!silent) showToast('Sedang menyinkronkan...');
       return;
     }
+    syncing = true;
     const statusEl = document.getElementById('syncStatusText');
     statusEl.textContent = 'Menyinkronkan...';
 
@@ -1213,7 +1236,7 @@
           state = sanitizeState(json.data);
           state.gasUrl = keepUrl;
           state.lastSync = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-          saveState();
+          persistState();
           applyTheme(state.theme);
           renderAll();
           showToast('Data berhasil ditarik dari Cloud');
@@ -1223,7 +1246,8 @@
         }
       } else {
         // text/plain = "simple request" (tanpa preflight), jadi balasan GAS bisa dibaca dan sukses bisa dipastikan.
-        const { gasUrl, lastSync, ...payload } = state;
+        const sentRev = rev;
+        const { gasUrl, lastSync, syncPending, ...payload } = state;
         const res = await fetch(state.gasUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -1233,15 +1257,19 @@
         const json = await res.json();
         if (!json || json.status !== 'ok') throw new Error((json && json.message) || 'Respon server tidak valid');
         state.lastSync = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-        saveState();
+        // Ada perubahan saat request berjalan: tetap "pending" dan kirim lagi.
+        if (rev === sentRev) state.syncPending = false;
+        else scheduleSync();
+        persistState();
         renderSettings();
-        showToast('Backup tersimpan di Google Sheets');
+        if (!silent) showToast('Tersimpan di Google Sheets');
       }
     } catch (err) {
-      statusEl.textContent = 'Offline Mode';
-      showToast('Gagal terhubung ke server (cek koneksi / URL GAS)');
+      statusEl.textContent = silent ? 'Menunggu sinkron' : 'Offline Mode';
+      if (!silent) showToast('Gagal terhubung ke server (cek koneksi / URL GAS)');
     } finally {
       clearTimeout(timer);
+      syncing = false;
     }
   }
 
@@ -1358,7 +1386,8 @@
       } else if (act === 'save-gas-url') {
         state.gasUrl = (document.getElementById('gasUrlInput').value || '').trim();
         saveState();
-        showToast('URL Google Apps Script disimpan');
+        if (state.gasUrl) syncCloud('push');
+        else showToast('URL Google Apps Script dihapus');
       } else if (act === 'sync-now') {
         syncCloud('push');
       } else if (act === 'pull-cloud') {
@@ -1374,7 +1403,7 @@
         localStorage.removeItem('kasaku_state_v4');
         state = loadState();
         state.gasUrl = keepUrl;
-        saveState();
+        persistState();
         applyTheme(state.theme);
         renderAll();
         showToast('Data dikembalikan ke pengaturan awal');
@@ -1768,6 +1797,8 @@
     closeAllModals();
     applyTheme(state.theme || 'dark');
     renderAll();
+    if (state.syncPending && state.gasUrl) scheduleSync();
+    window.addEventListener('online', scheduleSync);
 
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker
