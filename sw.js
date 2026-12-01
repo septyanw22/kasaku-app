@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kasaku-complete-v9';
+const CACHE_NAME = 'kasaku-complete-v10';
 const ASSETS = [
   './',
   './index.html',
