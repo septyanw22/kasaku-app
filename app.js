@@ -460,7 +460,11 @@
   function closeModal(id) {
     const modal = document.getElementById(id);
     if (!modal) return;
-    modal.classList.remove('active');
+    modal.classList.add('closing');
+    setTimeout(() => {
+      modal.classList.remove('active');
+      modal.classList.remove('closing');
+    }, 180);
   }
 
   function closeAllModals() {
@@ -580,7 +584,7 @@
     if (recentTx.length === 0) {
       dashTx.innerHTML = `<div class="empty-state">Belum ada transaksi pada periode ${periodLabel}.</div>`;
     } else {
-      dashTx.innerHTML = recentTx.map((tx) => renderTxCardHtml(tx, false)).join('');
+      dashTx.innerHTML = recentTx.map((tx, i) => renderTxCardHtml(tx, false, i)).join('');
     }
 
     renderCategoryBreakdown(periodTxs);
@@ -710,7 +714,23 @@
     return 'Rp ' + num;
   }
 
-  function renderTxCardHtml(tx, allowDelete) {
+  // Satu-satunya tempat yang mengubah saldo karena transaksi. dir = 1 terapkan, -1 batalkan.
+  function applyTxEffect(tx, dir) {
+    const amt = Number(tx.amount) * dir;
+    const w = state.wallets.find((item) => item.id === tx.walletId);
+    if (!w) return;
+    if (tx.type === 'income') w.balance += amt;
+    else if (tx.type === 'expense') w.balance -= amt;
+    else if (tx.type === 'transfer') {
+      w.balance -= amt;
+      const wTo = state.wallets.find((item) => item.id === tx.toWalletId);
+      if (wTo) wTo.balance += amt;
+    }
+  }
+
+  let flashTxId = null; // kartu yang baru diubah berkedip sekali
+
+  function renderTxCardHtml(tx, allowActions, idx) {
     const isInc = tx.type === 'income';
     const isTrf = tx.type === 'transfer';
     const cls = isInc ? 'amount-income' : isTrf ? 'amount-transfer' : 'amount-expense';
@@ -719,8 +739,12 @@
       ? `${escapeHtml(getWalletName(tx.walletId))} → ${escapeHtml(getWalletName(tx.toWalletId))} • ${tx.date}`
       : `${escapeHtml(tx.category || 'Umum')} • ${escapeHtml(getWalletName(tx.walletId))} • ${tx.date}`;
 
+    const icon = isInc ? '↓' : isTrf ? '⇄' : '↑';
+    const kind = isInc ? 'inc' : isTrf ? 'trf' : 'exp';
+    const flash = tx.id === flashTxId ? ' flash' : '';
     return `
-      <div class="item-card">
+      <div class="item-card tx-card${flash}" style="--i:${Math.min(idx || 0, 12)}" data-edit-tx="${tx.id}" role="button" tabindex="0" aria-label="Edit transaksi">
+        <div class="tx-icon ${kind}" aria-hidden="true">${icon}</div>
         <div class="item-main">
           <div class="item-title">${escapeHtml(tx.note || tx.category || 'Transaksi')}</div>
           <div class="item-meta">${subtitle}</div>
@@ -728,8 +752,9 @@
         <div class="item-right">
           <div class="${cls}">${prefix}${formatRupiah(tx.amount)}</div>
           ${
-            allowDelete
+            allowActions
               ? `<div class="item-actions">
+                  <button type="button" class="mini-action-btn edit" data-edit-tx="${tx.id}">Edit</button>
                   <button type="button" class="mini-action-btn del" data-delete-tx="${tx.id}">Hapus</button>
                  </div>`
               : ''
@@ -766,7 +791,7 @@
     if (filtered.length === 0) {
       listEl.innerHTML = '<div class="empty-state">Tidak ada transaksi yang cocok dengan filter.</div>';
     } else {
-      listEl.innerHTML = filtered.slice(0, txLimit).map((tx) => renderTxCardHtml(tx, true)).join('');
+      listEl.innerHTML = filtered.slice(0, txLimit).map((tx, i) => renderTxCardHtml(tx, true, i)).join('');
       if (filtered.length > txLimit) {
         listEl.innerHTML +=
           `<button type="button" class="btn-secondary full-width morph-btn" data-more-tx="1">Muat lebih banyak (${filtered.length - txLimit} lagi)</button>`;
@@ -1055,11 +1080,16 @@
   // =========================================================
   // MODAL FORM INITIALIZERS
   // =========================================================
-  function prepareTxModal(type = 'expense') {
+  function prepareTxModal(type = 'expense', txId = null) {
+    const tx = txId ? state.transactions.find((t) => t.id === txId) : null;
+    if (txId && !tx) return;
     document.getElementById('txForm').reset();
-    resetNumpad(0);
-    setTxType(type);
-    document.getElementById('txDateInput').value = getTodayISO();
+    document.getElementById('txIdInput').value = tx ? tx.id : '';
+    document.getElementById('txModalTitle').textContent = tx ? 'Edit Transaksi' : 'Catat Transaksi';
+    document.getElementById('txSubmitBtn').textContent = tx ? 'Simpan Perubahan' : 'Simpan Transaksi';
+    resetNumpad(tx ? tx.amount : 0);
+    setTxType(tx ? tx.type : type);
+    document.getElementById('txDateInput').value = tx ? tx.date : getTodayISO();
 
     const walletOpts = state.wallets
       .map((w) => `<option value="${w.id}">${escapeHtml(w.name)} (${formatRupiah(w.balance)})</option>`)
@@ -1068,6 +1098,19 @@
     document.getElementById('txToWalletSelect').innerHTML = walletOpts;
     if (state.wallets.length > 1) {
       document.getElementById('txToWalletSelect').selectedIndex = 1;
+    }
+    if (tx) {
+      document.getElementById('txWalletSelect').value = tx.walletId;
+      if (tx.type === 'transfer') document.getElementById('txToWalletSelect').value = tx.toWalletId;
+      else {
+        const catSel = document.getElementById('txCategorySelect');
+        // Kategori yang sudah dihapus tetap bisa dipilih agar edit tidak mengganti kategori diam-diam.
+        if (tx.category && !state.categories.some((c) => c.type === tx.type && c.name === tx.category)) {
+          catSel.innerHTML += `<option value="${escapeHtml(tx.category)}">${escapeHtml(tx.category)}</option>`;
+        }
+        catSel.value = tx.category;
+      }
+      document.getElementById('txNoteInput').value = tx.note || '';
     }
     openModal('txModal');
   }
@@ -1411,6 +1454,14 @@
       return;
     }
 
+    if (!target.closest('[data-delete-tx]')) {
+      const editTx = target.closest('[data-edit-tx]');
+      if (editTx) {
+        prepareTxModal('expense', editTx.dataset.editTx);
+        return;
+      }
+    }
+
     const delTx = target.closest('[data-delete-tx]');
     if (delTx) {
       const id = delTx.dataset.deleteTx;
@@ -1422,16 +1473,7 @@
           const paidBill = state.bills.find((b) => b.id === tx.billId);
           if (paidBill && paidBill.paidMonth === tx.date.slice(0, 7)) paidBill.paidMonth = '';
         }
-        const w = state.wallets.find((item) => item.id === tx.walletId);
-        if (w) {
-          if (tx.type === 'income') w.balance -= Number(tx.amount);
-          else if (tx.type === 'expense') w.balance += Number(tx.amount);
-          else if (tx.type === 'transfer') {
-            w.balance += Number(tx.amount);
-            const wTo = state.wallets.find((item) => item.id === tx.toWalletId);
-            if (wTo) wTo.balance -= Number(tx.amount);
-          }
-        }
+        applyTxEffect(tx, -1);
         state.transactions.splice(idx, 1);
         saveState();
         renderAll();
@@ -1614,33 +1656,47 @@
         return;
       }
 
-      const w = state.wallets.find((item) => item.id === walletId);
-      if (w) {
-        if (type === 'income') w.balance += amount;
-        else if (type === 'expense') w.balance -= amount;
-        else if (type === 'transfer') {
-          w.balance -= amount;
-          const wTo = state.wallets.find((item) => item.id === toWalletId);
-          if (wTo) wTo.balance += amount;
+      const editId = document.getElementById('txIdInput').value;
+      const existing = editId ? state.transactions.find((t) => t.id === editId) : null;
+      if (existing) {
+        // Batalkan efek lama, ubah, terapkan efek baru: saldo selalu konsisten, apa pun yang diedit.
+        const oldMonth = existing.date.slice(0, 7);
+        applyTxEffect(existing, -1);
+        existing.type = type;
+        existing.amount = amount;
+        existing.walletId = walletId;
+        existing.toWalletId = type === 'transfer' ? toWalletId : '';
+        existing.category = type === 'transfer' ? 'Transfer' : category;
+        existing.date = date;
+        existing.note = note;
+        applyTxEffect(existing, 1);
+        if (existing.billId) {
+          const bill = state.bills.find((b) => b.id === existing.billId);
+          if (bill && bill.paidMonth === oldMonth && oldMonth !== date.slice(0, 7)) bill.paidMonth = '';
         }
+        flashTxId = existing.id;
+      } else {
+        const created = {
+          id: uid('tx'),
+          type,
+          amount,
+          walletId,
+          toWalletId: type === 'transfer' ? toWalletId : '',
+          category: type === 'transfer' ? 'Transfer' : category,
+          date,
+          note
+        };
+        applyTxEffect(created, 1);
+        state.transactions.unshift(created);
+        flashTxId = created.id;
       }
-
-      state.transactions.unshift({
-        id: uid('tx'),
-        type,
-        amount,
-        walletId,
-        toWalletId: type === 'transfer' ? toWalletId : '',
-        category: type === 'transfer' ? 'Transfer' : category,
-        date,
-        note
-      });
+      setTimeout(() => { flashTxId = null; }, 1600);
 
       saveState();
       closeModal('txModal');
       renderAll();
       const warn = type === 'expense' ? budgetWarning(category) : '';
-      showToast(`Transaksi ${formatRupiah(amount)} tersimpan${warn ? ' • ' + warn : ''}`);
+      showToast(`${existing ? 'Transaksi diperbarui' : 'Transaksi'} ${formatRupiah(amount)}${existing ? '' : ' tersimpan'}${warn ? ' • ' + warn : ''}`);
     } else if (formId === 'walletForm') {
       const id = document.getElementById('walletIdInput').value;
       const name = document.getElementById('walletNameInput').value.trim();
@@ -1759,6 +1815,15 @@
       closeModal('categoryModal');
       renderSettings();
       showToast('Kategori ditambahkan');
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const card = e.target && e.target.closest && e.target.closest('.tx-card');
+    if (card && e.target === card) {
+      e.preventDefault();
+      prepareTxModal('expense', card.dataset.editTx);
     }
   });
 
