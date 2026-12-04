@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" id="metaThemeColor" content="#0b1120">
+  <meta name="theme-color" id="metaThemeColor" content="#0e0f12">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -11,7 +11,11 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
   <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&display=swap">
   <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./theme.css">
 </head>
 <body>
   <div class="app-shell">
@@ -25,6 +29,9 @@
         </div>
       </div>
       <div class="top-actions">
+        <button type="button" class="icon-btn morph-btn ai-btn" data-ai-open title="Asisten AI" aria-label="Buka Asisten AI">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>
+        </button>
         <button type="button" class="icon-btn morph-btn" data-action="toggle-theme" id="themeToggleBtn" title="Ganti Tema (Dark / Light)" aria-label="Ganti Tema">
           <svg id="themeIconSun" class="hidden" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="5"/>
@@ -245,7 +252,7 @@
       <section class="view-section" id="view-settings">
         <div class="glass-card">
           <h2 class="card-title">Tampilan & Tema Aplikasi</h2>
-          <p class="helper-text">Pilih mode gelap (Cool Neon) atau mode terang (Clean Daylight) sesuai kenyamanan mata.</p>
+          <p class="helper-text">Pilih mode gelap (Tinta) atau mode terang (Kertas) sesuai kenyamanan mata.</p>
           <div class="btn-grid-2">
             <button type="button" class="btn-secondary morph-btn" data-set-theme="dark">Dark Mode</button>
             <button type="button" class="btn-secondary morph-btn" data-set-theme="light">Light Mode</button>
@@ -578,9 +585,43 @@
     </div>
   </div>
 
+  <!-- Modal: Asisten AI (baca-saja) -->
+  <div class="modal-backdrop" id="aiModal" role="dialog" aria-modal="true" aria-label="Asisten AI KASAKU">
+    <div class="modal-sheet ai-sheet">
+      <div class="ai-head">
+        <h3>Asisten KASAKU</h3>
+        <span class="ai-mode" id="aiMode">Mode lokal</span>
+        <button type="button" class="close-btn" data-ai-cfg aria-label="Pengaturan AI" style="font-size:14px">&#9881;</button>
+        <button type="button" class="close-btn" data-close-modal="aiModal" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="ai-cfg" id="aiCfg">
+        <p>Tanpa kunci, asisten menganalisis data di perangkat (offline). Untuk pertanyaan bebas, tempel kunci API Anthropic (sk-ant-...). Kunci disimpan hanya di perangkat ini dan tidak ikut ke Google Sheets atau backup. Saat bertanya, ringkasan data keuangan dikirim ke Anthropic.</p>
+        <input type="password" id="aiKeyInput" class="input-field" placeholder="sk-ant-..." autocomplete="off">
+        <div class="btn-grid-2">
+          <button type="button" class="btn-primary morph-btn" data-ai-savekey>Simpan Kunci</button>
+          <button type="button" class="btn-danger morph-btn hidden" id="aiClearKey" data-ai-clearkey>Hapus Kunci</button>
+        </div>
+      </div>
+      <div class="ai-log" id="aiLog" aria-live="polite"></div>
+      <div class="ai-chips">
+        <button type="button" class="chip-btn" data-ai-chip="Rangkum keuangan bulan ini">Rangkum bulan ini</button>
+        <button type="button" class="chip-btn" data-ai-chip="Pengeluaran terbesar bulan ini">Pengeluaran terbesar</button>
+        <button type="button" class="chip-btn" data-ai-chip="Ringkas pemasukan bulan ini">Pemasukan</button>
+        <button type="button" class="chip-btn" data-ai-chip="Cek anggaran">Cek anggaran</button>
+        <button type="button" class="chip-btn" data-ai-chip="Tagihan yang belum lunas">Tagihan</button>
+        <button type="button" class="chip-btn" data-ai-chip="Beri saran hemat">Saran hemat</button>
+      </div>
+      <div class="ai-input">
+        <input type="text" id="aiText" class="input-field" placeholder="Tanya soal keuanganmu..." autocomplete="off" enterkeyhint="send">
+        <button type="button" class="ai-send morph-btn" id="aiSend" data-ai-send aria-label="Kirim"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg></button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="./app.js"></script>
+  <script src="./agent.js"></script>
 </body>
 </html>
