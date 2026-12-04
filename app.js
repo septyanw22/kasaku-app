@@ -28,7 +28,7 @@
     return `${prefix}-${Date.now().toString(36)}${uidSeq.toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   }
 
-  const DONUT_COLORS = ['#38bdf8', '#34d399', '#fb7185', '#fbbf24', '#a78bfa', '#f97316', '#2dd4bf'];
+  const DONUT_COLORS = ['#f2b84b', '#6fd9a8', '#ff7a63', '#8ab4ff', '#c79bff', '#ff9f43', '#5fd0d4'];
 
   const DEFAULT_STATE = {
     theme: 'dark',
@@ -269,7 +269,7 @@
 
     const metaTheme = document.getElementById('metaThemeColor');
     if (metaTheme) {
-      metaTheme.setAttribute('content', valid === 'light' ? '#f8fafc' : '#0b1120');
+      metaTheme.setAttribute('content', valid === 'light' ? '#f3efe5' : '#0e0f12');
     }
 
     const sunIcon = document.getElementById('themeIconSun');
@@ -1058,19 +1058,19 @@
       const barW = Math.min(12, stepX * 0.28);
 
       if (selectedChartDayIndex === idx) {
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+        ctx.fillStyle = 'rgba(242, 184, 75, 0.16)';
         ctx.fillRect(padX + idx * stepX + 2, padTop - 4, stepX - 4, chartH + 6);
       }
 
       const incH = (d.inc / maxVal) * chartH;
-      ctx.fillStyle = '#34d399';
+      ctx.fillStyle = '#6fd9a8';
       ctx.fillRect(cx - barW - 2, padTop + chartH - incH, barW, incH);
 
       const expH = (d.exp / maxVal) * chartH;
-      ctx.fillStyle = '#fb7185';
+      ctx.fillStyle = '#ff7a63';
       ctx.fillRect(cx + 2, padTop + chartH - expH, barW, expH);
 
-      ctx.fillStyle = selectedChartDayIndex === idx ? '#38bdf8' : labelColor;
+      ctx.fillStyle = selectedChartDayIndex === idx ? '#f2b84b' : labelColor;
       ctx.font = selectedChartDayIndex === idx ? '700 10px sans-serif' : '10px sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(d.label, cx, H - 6);
